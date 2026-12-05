@@ -30,7 +30,7 @@ cd ping-monitor
 docker compose up -d --build
 ```
 
-Abra http://localhost:8000. Para usar outra porta: `PORTA=9000 docker compose up -d --build`.
+Abra http://localhost:9000. Para usar outra porta na sua máquina: `PORTA=9100 docker compose up -d --build` (dentro do container o app sempre usa a 8000).
 
 Parar: `docker compose down`. Logs: `docker compose logs -f`.
 

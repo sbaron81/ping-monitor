@@ -21,7 +21,7 @@ COPY templates ./templates
 RUN useradd --create-home --uid 1000 monitor
 USER monitor
 
-EXPOSE 9000
+EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/estado' % os.environ['PORT'], timeout=4)"

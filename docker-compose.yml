@@ -1,4 +1,4 @@
-# Sobe com:  docker compose up -d --build   →   http://localhost:8000
+# Sobe com:  docker compose up -d --build   →   http://localhost:9000
 services:
   ping-monitor:
     build: .
@@ -6,7 +6,7 @@ services:
     container_name: ping-monitor
     restart: unless-stopped
     ports:
-      - "${PORTA:-9000}:9000"     # PORTA=9000 docker compose up -d  para usar outra porta
+      - "${PORTA:-9000}:8000"     # porta da máquina : porta do app no container (não mude a da direita)
     sysctls:
       # Permite ping (socket ICMP) ao usuário sem root do container
       net.ipv4.ping_group_range: "0 2147483647"
