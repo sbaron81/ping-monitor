@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ping Monitor</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>
+        tailwind.config = { darkMode: 'class', theme: { extend: { fontFamily: { mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'] } } } };
+    </script>
+    <style>
+        body { background: #0b0f17; }
+        .painel { background: #111827; border: 1px solid #1f2937; border-radius: .75rem; }
+        .campo { background: #0b1220; border: 1px solid #263244; border-radius: .5rem; color: #e5e7eb; padding: .45rem .6rem; width: 100%; font-size: .875rem; }
+        .campo:focus { outline: none; border-color: #22c55e; box-shadow: 0 0 0 2px rgb(34 197 94 / .2); }
+        .campo:disabled { opacity: .45; }
+        .botao { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; border-radius: .5rem; padding: .5rem .8rem; font-size: .8125rem; font-weight: 600; transition: background .15s, opacity .15s; white-space: nowrap; }
+        .botao:disabled { opacity: .4; cursor: not-allowed; }
+        .botao-verde { background: #16a34a; color: #fff; } .botao-verde:hover:not(:disabled) { background: #15803d; }
+        .botao-ambar { background: #b45309; color: #fff; } .botao-ambar:hover:not(:disabled) { background: #92400e; }
+        .botao-cinza { background: #1f2937; color: #d1d5db; border: 1px solid #374151; } .botao-cinza:hover:not(:disabled) { background: #273244; }
+        .botao-vermelho { background: transparent; color: #f87171; border: 1px solid #7f1d1d; } .botao-vermelho:hover:not(:disabled) { background: #7f1d1d55; }
+
+        /* Linha do tempo: um traço por ping, o mais recente à direita */
+        .linha-tempo { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; gap: 2px; height: 28px; min-width: 180px; }
+        .traco { border-radius: 1.5px; min-width: 2px; cursor: crosshair; }
+        .traco.ok { background: #22c55e; }
+        .traco.ok.lento { background: #eab308; }
+        .traco.falha { background: #ef4444; height: 100%; opacity: .9; }
+        .traco.vazio { background: #1f2937; height: 3px; cursor: default; }
+        .traco:hover:not(.vazio) { filter: brightness(1.35); outline: 1px solid #f9fafb88; }
+
+        .pulso { animation: pulso 1.6s ease-in-out infinite; }
+        @keyframes pulso { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+        #dica { pointer-events: none; }
+        tbody tr { border-top: 1px solid #1a2333; }
+        tbody tr:hover { background: #0f1625; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-thumb { background: #263244; border-radius: 4px; }
+    </style>
+</head>
+<body class="min-h-screen text-gray-200 antialiased">
+<header class="sticky top-0 z-20 border-b border-gray-800 bg-[#0b0f17]/95 backdrop-blur">
+    <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <div class="flex items-center gap-2">
+            <svg class="h-6 w-6 text-green-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
+            <h1 class="text-lg font-semibold tracking-tight">Ping Monitor</h1>
+        </div>
+        <span id="status" class="inline-flex items-center gap-2 rounded-full border border-gray-700 bg-gray-800 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
+            <span id="status-ponto" class="h-2 w-2 rounded-full bg-gray-500"></span><span id="status-texto">Parado</span>
+        </span>
+        <span id="contagem" class="font-mono text-sm text-gray-400"></span>
+        <div class="ml-auto flex items-center gap-4 text-xs text-gray-400">
+            <span id="resumo-geral" class="font-mono"></span>
+            <span id="conexao" class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-gray-500"></span>conectando…</span>
+        </div>
+    </div>
+</header>
+
+<main class="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 lg:grid-cols-[340px_1fr]">
+    <!-- ─── Controles ─── -->
+    <aside class="space-y-4">
+        <section class="painel p-4">
+            <h2 class="mb-2 text-sm font-semibold text-gray-300">Hosts</h2>
+            <textarea id="lista" rows="7" class="campo font-mono" spellcheck="false" placeholder="Um IP ou hostname por linha&#10;8.8.8.8&#10;1.1.1.1&#10;google.com"></textarea>
+            <div class="mt-2 flex gap-2">
+                <button id="b-adicionar" class="botao botao-verde flex-1">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>Adicionar Hosts
+                </button>
+                <button id="b-limpar-todos" class="botao botao-vermelho">Limpar Todos</button>
+            </div>
+            <div id="aviso-hosts" class="mt-2 hidden rounded-md border px-3 py-2 text-xs"></div>
+        </section>
+
+        <section class="painel p-4">
+            <h2 class="mb-3 text-sm font-semibold text-gray-300">Execução</h2>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="block text-xs text-gray-400">Intervalo (s)
+                    <input id="intervalo" type="number" min="0.2" max="3600" step="0.1" value="1" class="campo mt-1 font-mono">
+                </label>
+                <label class="block text-xs text-gray-400">Timeout (s)
+                    <input id="timeout" type="number" min="0.2" max="10" step="0.1" value="1" class="campo mt-1 font-mono">
+                </label>
+                <label class="col-span-2 block text-xs text-gray-400">Duração
+                    <div class="mt-1 flex gap-2">
+                        <input id="duracao" type="number" min="0" step="1" value="5" class="campo font-mono">
+                        <select id="unidade" class="campo w-28">
+                            <option value="1">segundos</option>
+                            <option value="60" selected>minutos</option>
+                            <option value="3600">horas</option>
+                        </select>
+                    </div>
+                </label>
+                <label class="col-span-2 flex items-center gap-2 text-sm text-gray-300">
+                    <input id="infinito" type="checkbox" class="h-4 w-4 accent-green-600" checked> Infinito / Para sempre
+                </label>
+            </div>
+            <div class="mt-4 grid grid-cols-2 gap-2">
+                <button id="b-iniciar" class="botao botao-verde">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Iniciar
+                </button>
+                <button id="b-parar" class="botao botao-ambar" disabled>
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>Pausar
+                </button>
+                <button id="b-limpar-historico" class="botao botao-cinza col-span-2">Limpar Histórico</button>
+            </div>
+            <p class="mt-3 text-xs leading-relaxed text-gray-500">Duração 0 também significa “para sempre”. Pausar guarda o tempo que falta; “Iniciar” depois de finalizado começa uma nova contagem.</p>
+        </section>
+    </aside>
+
+    <!-- ─── Hosts monitorados ─── -->
+    <section class="painel min-w-0">
+        <div class="flex flex-wrap items-center gap-3 border-b border-gray-800 px-4 py-3">
+            <div class="flex gap-2 text-xs">
+                <span class="rounded-md bg-gray-800 px-2 py-1"><b id="n-total" class="font-mono text-gray-100">0</b> hosts</span>
+                <span class="rounded-md bg-green-950 px-2 py-1 text-green-400"><b id="n-online" class="font-mono">0</b> online</span>
+                <span class="rounded-md bg-red-950 px-2 py-1 text-red-400"><b id="n-offline" class="font-mono">0</b> offline</span>
+                <span class="rounded-md bg-gray-800 px-2 py-1 text-gray-400"><b id="n-aguardando" class="font-mono">0</b> aguardando</span>
+            </div>
+            <div class="ml-auto flex flex-wrap items-center gap-2">
+                <input id="filtro" type="search" placeholder="Filtrar host…" class="campo w-44">
+                <select id="ordem" class="campo w-44">
+                    <option value="inclusao">Ordem de inclusão</option>
+                    <option value="offline">Offline primeiro</option>
+                    <option value="latencia">Maior latência</option>
+                    <option value="perda">Maior perda</option>
+                    <option value="nome">Nome</option>
+                </select>
+                <select id="janela" class="campo w-36" title="Pings na linha do tempo">
+                    <option value="30">últimos 30</option>
+                    <option value="60" selected>últimos 60</option>
+                    <option value="120">últimos 120</option>
+                    <option value="300">últimos 300</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="text-left text-[11px] uppercase tracking-wider text-gray-500">
+                    <tr>
+                        <th class="px-4 py-2 font-medium">Status</th>
+                        <th class="px-2 py-2 font-medium">Host</th>
+                        <th class="px-2 py-2 text-right font-medium">Última</th>
+                        <th class="px-2 py-2 text-right font-medium">Média</th>
+                        <th class="px-2 py-2 text-right font-medium">Perda</th>
+                        <th class="w-full px-3 py-2 font-medium">Linha do tempo <span class="normal-case tracking-normal text-gray-600">(mais recente à direita)</span></th>
+                        <th class="px-3 py-2"></th>
+                    </tr>
+                </thead>
+                <tbody id="linhas"></tbody>
+            </table>
+            <div id="vazio" class="px-4 py-16 text-center text-sm text-gray-500">
+                Nenhum host na lista. Cole IPs ou hostnames ao lado e clique em <b class="text-gray-300">Adicionar Hosts</b>.
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
+            <span class="inline-flex items-center gap-1.5"><span class="inline-block h-3 w-1 rounded-sm bg-green-500"></span>resposta (altura = latência)</span>
+            <span class="inline-flex items-center gap-1.5"><span class="inline-block h-3 w-1 rounded-sm bg-yellow-500"></span>resposta lenta (3× a média)</span>
+            <span class="inline-flex items-center gap-1.5"><span class="inline-block h-3 w-1 rounded-sm bg-red-500"></span>sem resposta</span>
+            <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1 w-2 rounded-sm bg-gray-700"></span>sem dados</span>
+        </div>
+    </section>
+</main>
+
+<div id="dica" class="fixed z-50 hidden rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 font-mono text-xs text-gray-100 shadow-xl"></div>
+<div id="toast" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-lg border px-4 py-3 text-sm shadow-xl"></div>
+
+<script>
+(() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const HIST_MAX = 600;
+
+    // ─── Estado vindo do servidor ───
+    const hosts = new Map();          // host → { resumo, hist: [[t, ok, ms], ...], linha }
+    let estado = { status: 'parado', restante: null, intervalo: 1, duracao: 0, timeout: 1 };
+    let recebidoEm = performance.now();
+    const sujos = new Set();
+    let reordenar = true;
+
+    // ─── Preferências locais (opcional; a página funciona sem) ───
+    const PREF = 'ping-monitor:prefs';
+    const lerPref = () => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch { return {}; } };
+    const gravarPref = () => {
+        try {
+            localStorage.setItem(PREF, JSON.stringify({
+                intervalo: $('intervalo').value, timeout: $('timeout').value, duracao: $('duracao').value,
+                unidade: $('unidade').value, infinito: $('infinito').checked, janela: $('janela').value, ordem: $('ordem').value,
+            }));
+        } catch { /* sem armazenamento: ignora */ }
+    };
+    const p = lerPref();
+    for (const k of ['intervalo', 'timeout', 'duracao', 'unidade', 'janela', 'ordem']) if (p[k] != null) $(k).value = p[k];
+    if (p.infinito != null) $('infinito').checked = p.infinito;
+
+    // ─── Utilidades ───
+    const fmtMs = v => v == null ? '—' : (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v)) + ' ms';
+    const fmtPct = v => v == null ? '—' : (v % 1 ? v.toFixed(1) : v) + '%';
+    const fmtHora = t => new Date(t * 1000).toLocaleTimeString('pt-BR', { hour12: false }) + '.' + String(Math.floor((t % 1) * 1000)).padStart(3, '0');
+    const fmtTempo = s => {
+        s = Math.max(0, Math.ceil(s));
+        const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+        return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0');
+    };
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    let toastTimer;
+    function toast(msg, tipo = 'erro') {
+        const el = $('toast');
+        el.className = 'fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-4 py-3 text-sm shadow-xl ' +
+            (tipo === 'erro' ? 'border-red-800 bg-red-950 text-red-200' : 'border-green-800 bg-green-950 text-green-200');
+        el.textContent = msg;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 4000);
+    }
+
+    async function api(metodo, caminho, corpo) {
+        const r = await fetch(caminho, {
+            method: metodo,
+            headers: corpo ? { 'Content-Type': 'application/json' } : {},
+            body: corpo ? JSON.stringify(corpo) : undefined,
+        });
+        const dados = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const det = Array.isArray(dados.detail) ? dados.detail.map(d => `${d.loc?.at(-1)}: ${d.msg}`).join('; ') : dados.detail;
+            throw new Error(det || `Erro ${r.status}`);
+        }
+        return dados;
+    }
+
+    // ─── Status e contagem regressiva ───
+    const STATUS = {
+        parado: ['Parado', 'bg-gray-500', 'border-gray-700 bg-gray-800 text-gray-300'],
+        ativo: ['Ativo', 'bg-green-400 pulso', 'border-green-800 bg-green-950 text-green-300'],
+        pausado: ['Pausado', 'bg-amber-400', 'border-amber-800 bg-amber-950 text-amber-300'],
+        finalizado: ['Finalizado', 'bg-sky-400', 'border-sky-800 bg-sky-950 text-sky-300'],
+    };
+    function desenharStatus() {
+        const [texto, ponto, cor] = STATUS[estado.status] || STATUS.parado;
+        $('status').className = 'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide ' + cor;
+        $('status-ponto').className = 'h-2 w-2 rounded-full ' + ponto;
+        $('status-texto').textContent = texto;
+        $('b-iniciar').innerHTML = (estado.status === 'pausado'
+            ? '<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Continuar'
+            : '<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Iniciar');
+        $('b-parar').disabled = estado.status !== 'ativo';
+        $('b-iniciar').disabled = hosts.size === 0;
+        desenharContagem();
+    }
+    function desenharContagem() {
+        const el = $('contagem');
+        if (estado.restante == null) {
+            el.textContent = estado.status === 'ativo' ? '∞ contínuo' : '';
+            return;
+        }
+        const passou = estado.status === 'ativo' ? (performance.now() - recebidoEm) / 1000 : 0;
+        el.textContent = estado.status === 'finalizado' ? '' : '⏱ ' + fmtTempo(estado.restante - passou) + ' restantes';
+    }
+    setInterval(desenharContagem, 250);
+
+    // ─── Tabela ───
+    function criarLinha(host) {
+        const tr = document.createElement('tr');
+        tr.dataset.host = host;
+        tr.innerHTML = `
+            <td class="px-4 py-2"><span class="st inline-flex min-w-[84px] items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase"></span></td>
+            <td class="whitespace-nowrap px-2 py-2 font-mono text-[13px] text-gray-100"><span class="nome"></span></td>
+            <td class="ult whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums"></td>
+            <td class="med whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums text-gray-400"></td>
+            <td class="perda whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums"></td>
+            <td class="px-3 py-2"><div class="linha-tempo"></div></td>
+            <td class="px-3 py-2 text-right">
+                <button class="remover rounded p-1 text-gray-500 hover:bg-red-950 hover:text-red-400" title="Remover host">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+            </td>`;
+        tr.querySelector('.nome').textContent = host;
+        return tr;
+    }
+
+    const BADGE = {
+        online: ['Online', 'bg-green-950 text-green-400 ring-1 ring-green-800', 'bg-green-400'],
+        offline: ['Offline', 'bg-red-950 text-red-400 ring-1 ring-red-800', 'bg-red-500'],
+        aguardando: ['Aguardando', 'bg-gray-800 text-gray-400 ring-1 ring-gray-700', 'bg-gray-500'],
+    };
+
+    function atualizarLinha(h) {
+        const r = h.resumo, tr = h.linha;
+        const [rot, cls, ponto] = BADGE[r.status] || BADGE.aguardando;
+        const st = tr.querySelector('.st');
+        st.className = 'st inline-flex min-w-[84px] items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ' + cls;
+        st.innerHTML = `<span class="h-1.5 w-1.5 rounded-full ${ponto}"></span>${rot}`;
+        tr.querySelector('.ult').textContent = fmtMs(r.ultimo_ms);
+        tr.querySelector('.ult').className = 'ult whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums ' + (r.status === 'offline' ? 'text-red-400' : 'text-gray-100');
+        tr.querySelector('.med').textContent = fmtMs(r.media_ms);
+        const perda = tr.querySelector('.perda');
+        perda.textContent = fmtPct(r.perda_pct);
+        perda.className = 'perda whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums ' +
+            (r.perda_pct == null ? 'text-gray-500' : r.perda_pct === 0 ? 'text-green-400' : r.perda_pct < 5 ? 'text-yellow-400' : 'text-red-400');
+        perda.title = `${r.recebidos}/${r.enviados} respostas`;
+        desenharLinhaTempo(h);
+    }
+
+    function desenharLinhaTempo(h) {
+        const n = +$('janela').value;
+        const ultimos = h.hist.slice(-n);
+        const oks = ultimos.filter(a => a[1] && a[2] != null).map(a => a[2]);
+        const maximo = Math.max(1, ...oks);
+        const media = oks.length ? oks.reduce((s, v) => s + v, 0) / oks.length : 0;
+        const inicio = h.hist.length - ultimos.length;
+        let html = '';
+        for (let i = 0; i < n - ultimos.length; i++) html += '<span class="traco vazio"></span>';
+        ultimos.forEach((a, k) => {
+            if (a[1]) {
+                const altura = 22 + 78 * (a[2] / maximo);  // mínimo visível + proporção da maior latência da janela
+                const lento = oks.length > 5 && a[2] > media * 3 && a[2] > 5;
+                html += `<span class="traco ok${lento ? ' lento' : ''}" style="height:${altura.toFixed(0)}%" data-i="${inicio + k}"></span>`;
+            } else {
+                html += `<span class="traco falha" data-i="${inicio + k}"></span>`;
+            }
+        });
+        h.linha.querySelector('.linha-tempo').innerHTML = html;
+    }
+
+    function ordenados() {
+        const lista = [...hosts.values()];
+        const ord = $('ordem').value;
+        const peso = { offline: 0, aguardando: 1, online: 2 };
+        if (ord === 'offline') lista.sort((a, b) => peso[a.resumo.status] - peso[b.resumo.status] || (b.resumo.perda_pct ?? -1) - (a.resumo.perda_pct ?? -1));
+        if (ord === 'latencia') lista.sort((a, b) => (b.resumo.media_ms ?? -1) - (a.resumo.media_ms ?? -1));
+        if (ord === 'perda') lista.sort((a, b) => (b.resumo.perda_pct ?? -1) - (a.resumo.perda_pct ?? -1));
+        if (ord === 'nome') lista.sort((a, b) => a.resumo.host.localeCompare(b.resumo.host, 'pt-BR', { numeric: true }));
+        return lista;
+    }
+
+    function aplicarOrdemEFiltro() {
+        const termo = $('filtro').value.trim().toLowerCase();
+        const corpo = $('linhas');
+        for (const h of ordenados()) {
+            h.linha.hidden = termo && !h.resumo.host.toLowerCase().includes(termo);
+            corpo.appendChild(h.linha);   // appendChild move a linha existente: reordena sem recriar
+        }
+    }
+
+    function desenharContadores() {
+        const c = { online: 0, offline: 0, aguardando: 0 };
+        for (const h of hosts.values()) c[h.resumo.status] = (c[h.resumo.status] || 0) + 1;
+        $('n-total').textContent = hosts.size;
+        $('n-online').textContent = c.online;
+        $('n-offline').textContent = c.offline;
+        $('n-aguardando').textContent = c.aguardando;
+        $('vazio').hidden = hosts.size > 0;
+        $('b-iniciar').disabled = hosts.size === 0;
+        const env = [...hosts.values()].reduce((s, h) => s + h.resumo.enviados, 0);
+        $('resumo-geral').textContent = env ? `${env.toLocaleString('pt-BR')} pings` : '';
+    }
+
+    let quadroAgendado = false;
+    function agendarDesenho() {
+        if (quadroAgendado) return;
+        quadroAgendado = true;
+        requestAnimationFrame(() => {
+            quadroAgendado = false;
+            for (const host of sujos) { const h = hosts.get(host); if (h) atualizarLinha(h); }
+            sujos.clear();
+            // Reordena a cada lote só quando a ordem depende dos números
+            if (reordenar || $('ordem').value !== 'inclusao') aplicarOrdemEFiltro();
+            reordenar = false;
+            desenharContadores();
+        });
+    }
+
+    // ─── Mensagens do servidor ───
+    function aplicarSnapshot(msg) {
+        const vistos = new Set();
+        for (const item of msg.hosts) {
+            vistos.add(item.host);
+            let h = hosts.get(item.host);
+            if (!h) { h = { linha: criarLinha(item.host) }; hosts.set(item.host, h); }
+            const { historico, ...resumo } = item;
+            h.resumo = resumo;
+            h.hist = historico;
+            sujos.add(item.host);
+        }
+        for (const [host, h] of hosts) if (!vistos.has(host)) { h.linha.remove(); hosts.delete(host); }
+        // Mantém a ordem de inclusão do servidor
+        const ordem = msg.hosts.map(x => x.host);
+        const novo = new Map(ordem.map(host => [host, hosts.get(host)]));
+        hosts.clear(); for (const [k, v] of novo) hosts.set(k, v);
+        reordenar = true;
+    }
+
+    function aplicarAmostras(msg) {
+        for (const [host, t, ok, ms] of msg.amostras) {
+            const h = hosts.get(host);
+            if (!h) continue;
+            h.hist.push([t, ok, ms]);
+            if (h.hist.length > HIST_MAX) h.hist.splice(0, h.hist.length - HIST_MAX);
+            sujos.add(host);
+        }
+        for (const r of msg.resumos) { const h = hosts.get(r.host); if (h) h.resumo = r; }
+    }
+
+    // Ao abrir a página com um monitoramento em andamento, o formulário mostra a configuração em uso
+    let formularioSincronizado = false;
+    function sincronizarFormulario() {
+        if (formularioSincronizado || !['ativo', 'pausado'].includes(estado.status)) return;
+        formularioSincronizado = true;
+        $('intervalo').value = estado.intervalo;
+        $('timeout').value = estado.timeout;
+        $('infinito').checked = !estado.duracao;
+        if (estado.duracao) {
+            const unidade = estado.duracao % 3600 === 0 ? 3600 : estado.duracao % 60 === 0 ? 60 : 1;
+            $('unidade').value = String(unidade);
+            $('duracao').value = estado.duracao / unidade;
+        }
+        sincronizarInfinito();
+    }
+
+    function receber(msg) {
+        estado = msg.estado;
+        sincronizarFormulario();
+        recebidoEm = performance.now();
+        if (msg.tipo === 'snapshot') aplicarSnapshot(msg); else aplicarAmostras(msg);
+        desenharStatus();
+        agendarDesenho();
+    }
+
+    // ─── WebSocket com reconexão ───
+    let espera = 500;
+    function conectar() {
+        const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+        const indicar = (cor, texto) => $('conexao').innerHTML = `<span class="h-2 w-2 rounded-full ${cor}"></span>${texto}`;
+        ws.onopen = () => { espera = 500; indicar('bg-green-500', 'tempo real'); };
+        ws.onmessage = e => receber(JSON.parse(e.data));
+        ws.onclose = () => {
+            indicar('bg-red-500 pulso', 'reconectando…');
+            setTimeout(conectar, espera);
+            espera = Math.min(espera * 2, 8000);
+        };
+    }
+    conectar();
+
+    // ─── Tooltip da linha do tempo ───
+    const dica = $('dica');
+    $('linhas').addEventListener('mousemove', e => {
+        const traco = e.target.closest('.traco[data-i]');
+        if (!traco) { dica.classList.add('hidden'); return; }
+        const h = hosts.get(traco.closest('tr').dataset.host);
+        const a = h?.hist[+traco.dataset.i];
+        if (!a) return;
+        dica.innerHTML = `<div class="text-gray-400">${esc(h.resumo.host)}</div><div>${fmtHora(a[0])}</div>` +
+            (a[1] ? `<div class="text-green-400">${fmtMs(a[2])}</div>` : '<div class="text-red-400">sem resposta</div>');
+        dica.classList.remove('hidden');
+        const x = Math.min(e.clientX + 14, window.innerWidth - dica.offsetWidth - 8);
+        const y = e.clientY - dica.offsetHeight - 12;
+        dica.style.left = x + 'px';
+        dica.style.top = (y < 8 ? e.clientY + 18 : y) + 'px';
+    });
+    $('linhas').addEventListener('mouseleave', () => dica.classList.add('hidden'));
+
+    // ─── Ações ───
+    function aviso(html, tipo) {
+        const el = $('aviso-hosts');
+        el.className = 'mt-2 rounded-md border px-3 py-2 text-xs ' +
+            (tipo === 'erro' ? 'border-red-900 bg-red-950/60 text-red-300' : 'border-green-900 bg-green-950/60 text-green-300');
+        el.innerHTML = html;
+    }
+
+    $('b-adicionar').addEventListener('click', async () => {
+        const texto = $('lista').value;
+        if (!texto.trim()) { aviso('Cole pelo menos um IP ou hostname.', 'erro'); return; }
+        try {
+            const r = await api('POST', '/api/hosts', { texto });
+            const partes = [];
+            if (r.adicionados.length) partes.push(`<b>${r.adicionados.length}</b> adicionado(s)`);
+            if (r.repetidos.length) partes.push(`${r.repetidos.length} já estava(m) na lista`);
+            if (r.invalidos.length) {
+                partes.push(`<b>${r.invalidos.length} inválido(s)</b>: <span class="font-mono">${r.invalidos.map(esc).join(', ')}</span>`);
+                aviso(partes.join(' · '), 'erro');
+                $('lista').value = r.invalidos.join('\n');  // deixa só os inválidos para corrigir
+            } else {
+                aviso(partes.join(' · ') || 'Nada novo para adicionar.', 'ok');
+                $('lista').value = '';
+            }
+        } catch (e) { toast(e.message); }
+    });
+
+    $('b-limpar-todos').addEventListener('click', async () => {
+        if (!hosts.size || !confirm(`Remover todos os ${hosts.size} hosts e o histórico?`)) return;
+        try { await api('DELETE', '/api/hosts'); } catch (e) { toast(e.message); }
+    });
+
+    $('linhas').addEventListener('click', async e => {
+        const botao = e.target.closest('.remover');
+        if (!botao) return;
+        const host = botao.closest('tr').dataset.host;
+        try { await api('DELETE', '/api/hosts/' + encodeURIComponent(host)); } catch (err) { toast(err.message); }
+    });
+
+    function duracaoSegundos() {
+        if ($('infinito').checked) return 0;
+        return Math.max(0, parseFloat($('duracao').value) || 0) * +$('unidade').value;
+    }
+
+    $('b-iniciar').addEventListener('click', async () => {
+        const intervalo = parseFloat(String($('intervalo').value).replace(',', '.'));
+        const timeout = parseFloat(String($('timeout').value).replace(',', '.'));
+        if (!(intervalo >= 0.2)) { toast('Intervalo mínimo: 0,2 segundo.'); return; }
+        if (!(timeout >= 0.2 && timeout <= 10)) { toast('Timeout entre 0,2 e 10 segundos.'); return; }
+        gravarPref();
+        formularioSincronizado = true;
+        try { await api('POST', '/api/iniciar', { intervalo, duracao: duracaoSegundos(), timeout }); } catch (e) { toast(e.message); }
+    });
+
+    $('b-parar').addEventListener('click', async () => {
+        try { await api('POST', '/api/parar'); } catch (e) { toast(e.message); }
+    });
+
+    $('b-limpar-historico').addEventListener('click', async () => {
+        try { await api('POST', '/api/limpar-historico'); toast('Histórico zerado; os hosts continuam na lista.', 'ok'); } catch (e) { toast(e.message); }
+    });
+
+    function sincronizarInfinito() { $('duracao').disabled = $('unidade').disabled = $('infinito').checked; }
+    $('infinito').addEventListener('change', () => { sincronizarInfinito(); gravarPref(); });
+    sincronizarInfinito();
+
+    $('filtro').addEventListener('input', aplicarOrdemEFiltro);
+    $('ordem').addEventListener('change', () => { gravarPref(); aplicarOrdemEFiltro(); });
+    $('janela').addEventListener('change', () => { gravarPref(); for (const h of hosts.values()) desenharLinhaTempo(h); });
+    $('lista').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('b-adicionar').click(); });
+})();
+</script>
+</body>
+</html>

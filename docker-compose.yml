@@ -1,0 +1,19 @@
+# Sobe com:  docker compose up -d --build   →   http://localhost:8000
+services:
+  ping-monitor:
+    build: .
+    image: ping-monitor:latest
+    container_name: ping-monitor
+    restart: unless-stopped
+    ports:
+      - "${PORTA:-9000}:9000"     # PORTA=9000 docker compose up -d  para usar outra porta
+    sysctls:
+      # Permite ping (socket ICMP) ao usuário sem root do container
+      net.ipv4.ping_group_range: "0 2147483647"
+
+    # Rede do host: use em vez de "ports" se os hosts monitorados só forem alcançáveis
+    # pela rede da própria máquina (ex.: VPN IPsec que exige o IP virtual da máquina).
+    # Remova "ports" e "sysctls" e descomente (PORT = porta na máquina):
+    # network_mode: host
+    # environment:
+    #   PORT: "8000"
